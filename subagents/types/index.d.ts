@@ -2,6 +2,6 @@ export type Row = { type: string; description: string; isDone: boolean; tools: s
 
 declare module 'claude-code' {
   interface PluginState {
-    subagents: { agents: Record<string, Row> }
+    subagents: { agents: Record<string, Row>; isHidden: boolean }
   }
 }
