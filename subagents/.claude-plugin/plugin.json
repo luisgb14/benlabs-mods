@@ -1,7 +1,7 @@
 {
   "name": "subagents",
-  "version": "0.3.0",
-  "description": "Live pane of each subagent as a colored card: status, call count, and a strip of its tool calls with the latest one",
+  "version": "0.4.0",
+  "description": "One row above the prompt for the turn's subagents: each one's type, a colored strip of its tool calls, the tool it is in and what it is on",
   "author": {
     "name": "Luis Benavides"
   },

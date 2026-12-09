@@ -2,38 +2,50 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Row } from '../types'
+import { bandRow, summaryText, type Seg } from './band'
 
-const PANE = 'subagents'
 const rows = atom({ plugin: 'subagents', key: 'agents' } as const, {} as Record<string, Row>)
+const isHidden = atom({ plugin: 'subagents', key: 'isHidden' } as const, false)
 
-const ACCENTS = ['#7aa2f7', '#bb9af7', '#2ac3de', '#ff9e64', '#f7768e', '#9ece6a', '#e0af68']
-const TOOL_COLORS: Record<string, string> = {
-  Bash: '#9ece6a', Read: '#7aa2f7', Grep: '#bb9af7', Glob: '#bb9af7',
-  Edit: '#ff9e64', Write: '#ff9e64', WebFetch: '#2ac3de', WebSearch: '#2ac3de',
-}
-const RUNNING = '#e0af68'
-const DONE = '#9ece6a'
+const STORE_HIDDEN = 'isHidden'
 
 const set = (id: string, change: (row: Row) => Partial<Row>) => (all: Record<string, Row>) =>
   all[id] ? { ...all, [id]: { ...all[id], ...change(all[id]) } } : all
 
-// Tool inputs arrive flat on the tool.call event.
+// Tool inputs arrive flat on the tool.call event; a path reads better as its own name.
 const summary = (e: object) => {
   const i = e as Record<string, unknown>
-  const text = String(i.command ?? i.file_path ?? i.pattern ?? i.url ?? i.query ?? i.description ?? '')
-  return (text.split('\n')[0] ?? '').slice(0, 80)
+  const path = typeof i.file_path === 'string' ? i.file_path.split('/').at(-1) : undefined
+  const text = String(path ?? i.command ?? i.pattern ?? i.url ?? i.query ?? i.description ?? '')
+  return (text.split('\n')[0] ?? '').slice(0, 60)
 }
 
 export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: 'subagents',
+      description: 'What each subagent of this turn is doing (show | hide the band)',
+    })
+    const hidden = await $.store.get(STORE_HIDDEN)
+    await update($, isHidden, () => hidden === true)
+    return next(e)
+  })
+
+  // A new prompt clears the agents that finished; one still running in the
+  // background outlives the turn that spawned it, so it keeps its place.
+  on('prompt.submit', async ($, e, next) => {
+    await update($, rows, all => Object.fromEntries(Object.entries(all).filter(([, row]) => !row.isDone)))
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
     if (started.agentId) {
       const row: Row = { type: e.subagentType, description: e.description, isDone: false, tools: [], calls: 0, detail: '' }
       await update($, rows, all => ({ ...all, [started.agentId!]: row }))
-      void $.ui.open({ id: PANE, title: 'Subagents' })
     }
     return started
-  })
+  }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
     if (e.agentId) {
@@ -42,55 +54,53 @@ export const register: Register = on => {
       })))
     }
     return next(e)
-  })
+  }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId) await update($, rows, set(e.agentId, () => ({ isDone: true })))
     return next(e)
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+  on('command.run', { command: 'subagents' }, async ($, e) => {
+    const arg = e.args.trim().toLowerCase()
+    if (arg === 'hide' || arg === 'off') {
+      await update($, isHidden, () => true)
+      await $.store.set(STORE_HIDDEN, true)
+      return { text: 'Subagents row hidden in every session. Run /subagents show to bring it back.' }
+    }
+    if (arg === 'show' || arg === 'on') {
+      await update($, isHidden, () => false)
+      await $.store.set(STORE_HIDDEN, false)
+      return { text: 'Subagents row is back above the prompt.' }
+    }
+    return { text: summaryText(Object.values(await read($, rows))) }
+  })
+
+  // One line above the prompt, on limits-meter's and where-am-i's inks.
+  // Whatever the other mods draw in the band stays: this row stacks above it.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
+    const all = Object.values(await read($, rows))
+    const rest = await next(e)
+    if (all.length === 0 || (await read($, isHidden))) return rest
+
     const { Box, Text } = $.ui.resolve(e)
-    const all = Object.entries(await read($, rows))
-    const running = all.filter(([, row]) => !row.isDone).length
-    // Filled chips and the strip of squares are terminal idioms; the desktop gets colored text.
-    const isTerminal = e.surface === 'terminal'
-    const chip = (color: string, text: string) =>
-      isTerminal
-        ? <Text backgroundColor={color} color="#1a1b26" bold> {text} </Text>
-        : <Text color={color} bold>{text}</Text>
+    const segs: Seg[] = bandRow(all, e.props.bodyColumns)
     return (
-      <Box flexDirection="column" gap={1}>
-        <Text>
-          {chip(RUNNING, `${running} RUNNING`)}
-          <Text>{isTerminal ? ' ' : '   '}</Text>
-          {chip(DONE, `${all.length - running} DONE`)}
-        </Text>
-        {all.map(([id, row], n) => {
-          const accent = ACCENTS[n % ACCENTS.length]
-          const last = row.tools.at(-1)
-          return (
-            <Box key={id} flexDirection="column" borderStyle="round" borderColor={row.isDone ? DONE : accent} paddingX={1}>
-              <Text wrap="truncate-end">
-                {chip(accent, row.type)}
-                <Text color={row.isDone ? DONE : RUNNING} bold> {row.isDone ? '✓ done' : '● running'} </Text>
-                <Text dimColor>{row.calls} calls</Text>
-              </Text>
-              <Text bold dimColor={row.isDone} wrap="truncate-end">{row.description}</Text>
-              {isTerminal
-                ? <Text wrap="truncate-end">
-                    {row.tools.map(tool => <Text color={TOOL_COLORS[tool] ?? '#a9b1d6'}>■</Text>)}
-                  </Text>
-                : []}
-              <Text wrap="truncate-end">
-                {last
-                  ? chip(TOOL_COLORS[last] ?? '#a9b1d6', last)
-                  : <Text dimColor>starting…</Text>}
-                <Text color={TOOL_COLORS[last ?? ''] ?? '#a9b1d6'}> {row.detail}</Text>
-              </Text>
-            </Box>
-          )
-        })}
+      <Box flexDirection="column">
+        <Box key="subagents" flexDirection="row">
+          {segs.map((s, i) => (
+            <Text
+              key={`sub-${i}`}
+              {...(s.color === undefined ? {} : { color: s.color })}
+              {...(s.bold === true ? { bold: true } : {})}
+              {...(s.dim === true ? { dimColor: true } : {})}
+            >
+              {s.text}
+            </Text>
+          ))}
+        </Box>
+        {rest}
       </Box>
     )
   })

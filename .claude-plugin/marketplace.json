@@ -3,7 +3,7 @@
   "owner": {
     "name": "Luis Benavides"
   },
-  "description": "Claude Code mods: usage limits, kube/AWS/git context, and a live subagents pane",
+  "description": "Claude Code mods: usage limits, kube/AWS/git context, and a row for the turn's subagents",
   "plugins": [
     {
       "name": "limits-meter",
@@ -18,7 +18,7 @@
     {
       "name": "subagents",
       "source": "./subagents",
-      "description": "Live pane of each subagent as a colored card with its status and latest tool calls"
+      "description": "One row above the prompt for the turn's subagents: each one's type, a colored strip of its tool calls, the tool it is in and what it is on"
     }
   ]
 }
